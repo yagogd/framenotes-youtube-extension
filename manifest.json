@@ -13,7 +13,6 @@
   "permissions": [
     "activeTab",
     "alarms",
-    "scripting",
     "storage"
   ],
   "host_permissions": [
