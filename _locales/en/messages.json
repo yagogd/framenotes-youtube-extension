@@ -1,4 +1,5 @@
 {
-  "extensionName": { "message": "FrameNotes" },
-  "extensionDescription": { "message": "Control playback speed, transcripts, and your YouTube notes." }
+  "extensionName": { "message": "FrameNotes – Timestamped Notes for YouTube" },
+  "extensionShortName": { "message": "FrameNotes" },
+  "extensionDescription": { "message": "Take notes at the exact second of a YouTube video, with a sentence-based transcript, speed control and Obsidian sync." }
 }
