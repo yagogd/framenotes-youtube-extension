@@ -77,7 +77,7 @@
           body.className = "ytx-note-item__body";
           const text = document.createElement("div");
           text.className = "ytx-note-item__text";
-          text.textContent = item.text || "Momento guardado";
+          text.textContent = item.text || globalThis.YTXI18n?.t("Momento guardado") || "Momento guardado";
           body.appendChild(text);
           if (item.note) {
             const note = document.createElement("div");

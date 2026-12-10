@@ -288,9 +288,9 @@
 
   function relevantContentNode(node) {
     if (!(node instanceof Element)) return null;
-    return node.matches('.ytx-panel,.ytx-player-controls,.ytx-player-speed-menu,.ytx-player-note-editor,.ytx-progress-marker-preview')
+    return node.matches('.ytx-panel,.ytx-player-controls,.ytx-player-speed-menu,.ytx-player-note-editor,.ytx-progress-marker-preview,.ytx-video-notes-window')
       ? node
-      : node.closest('.ytx-panel,.ytx-player-controls,.ytx-player-speed-menu,.ytx-player-note-editor,.ytx-progress-marker-preview');
+      : node.closest('.ytx-panel,.ytx-player-controls,.ytx-player-speed-menu,.ytx-player-note-editor,.ytx-progress-marker-preview,.ytx-video-notes-window');
   }
 
   function apply(root) { translateTree(root || document, language); }

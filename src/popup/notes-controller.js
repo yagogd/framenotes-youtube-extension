@@ -135,7 +135,7 @@ export function createNotesController({ tr = (value) => value } = {}) {
     remove.textContent = "Eliminar";
     actions.append(edit, remove); meta.append(time, actions);
     const text = document.createElement("div");
-    text.className = "global-note__text"; text.textContent = item.text || "Momento guardado";
+    text.className = "global-note__text"; text.textContent = item.text || globalThis.YTXI18n?.t("Momento guardado") || "Momento guardado";
     card.append(meta, text);
     let editableText = text;
     if (item.note) { const note = document.createElement("div"); note.className = "global-note__note"; note.textContent = item.note; card.appendChild(note); editableText = note; }
