@@ -180,11 +180,6 @@
       };
       tagsInput.addEventListener("focus", renderTags);
       tagsInput.addEventListener("input", renderTags);
-      tagsInput.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== ",") return;
-        event.preventDefault();
-        commitTag();
-      });
       tagsInput.addEventListener("blur", () => { tagsCatalog.hidden = true; });
       const hint = document.createElement("small");
       hint.textContent = "Enter para guardar · Shift + Enter para una línea nueva";
@@ -221,11 +216,17 @@
         close();
         onSaved();
       };
+      // Se ejecuta en captura sobre window y detiene la propagación para que YouTube
+      // no reciba los atajos; por eso los listeners propios de los campos no llegan a
+      // dispararse y todo el manejo de teclas del editor tiene que vivir aquí.
       const blockPlayerShortcuts = (event) => {
         if (!editor.contains(event.target)) return;
         event.stopImmediatePropagation();
-        if (event.type !== "keydown") return;
-        if (event.key === "Escape") {
+        if (event.type !== "keydown" || event.isComposing) return;
+        if (event.target === tagsInput && (event.key === "Enter" || event.key === ",")) {
+          event.preventDefault();
+          commitTag();
+        } else if (event.key === "Escape") {
           event.preventDefault();
           close();
         } else if (event.target === textarea && event.key === "Enter" && !event.shiftKey) {
