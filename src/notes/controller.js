@@ -38,9 +38,9 @@
       cancel.addEventListener("click", close);
 
       const choices = [
-        ["keep", conflict.reason === "deleted" ? "Mantener la eliminación" : "Conservar Obsidian", "ytx-button ytx-confirm__cancel"],
+        ["keep", conflict.reason === "deleted" ? "Mantener la eliminación" : "Desvincular y conservar Obsidian", "ytx-button ytx-confirm__cancel"],
         ["overwrite", conflict.operation === "delete" ? "Eliminar desde FrameNotes" : "Sobrescribir con FrameNotes", "ytx-button ytx-confirm__delete"],
-        ["copy", conflict.operation === "delete" ? "Guardar copia de Obsidian" : "Guardar copia de FrameNotes", "ytx-button ytx-confirm__cancel"],
+        ["copy", conflict.operation === "delete" ? "Guardar copia y eliminar original" : "Guardar ambas versiones por separado", "ytx-button ytx-confirm__cancel"],
       ];
       choices.forEach(([resolution, label, className]) => {
         const button = document.createElement("button");
@@ -279,7 +279,7 @@
         api.cancelAutoSync();
         ui.syncButton.disabled = true;
         ui.syncStatus.textContent = "Obsidian: guardando…";
-        chrome.runtime.sendMessage({ type: "YTX_OBSIDIAN_SYNC", videoId: api.videoId() }, (response) => {
+        chrome.runtime.sendMessage({ type: "YTX_OBSIDIAN_SYNC", videoId: api.videoId(), manual:true }, (response) => {
           ui.syncButton.disabled = false;
           if (chrome.runtime.lastError) ui.syncStatus.textContent = `Obsidian: ${chrome.runtime.lastError.message}`;
           else if (response?.conflict) showConflictDialog(response);

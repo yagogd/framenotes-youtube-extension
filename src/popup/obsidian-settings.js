@@ -1,6 +1,7 @@
 import { getStored, setStored } from "./storage.js";
 
 const KEY = "ytxObsidianSettings";
+const RECORDS_KEY = "ytxVideoRecords";
 const DEFAULT_NOTE_TEMPLATE = "{{frontmatter}}\n\n{{general_note}}\n\n{{timestamp_notes}}";
 const DEFAULT_GENERAL_NOTE_TEMPLATE = "## Nota general\n\n{{content}}";
 const DEFAULT_TIMESTAMP_NOTE_TEMPLATE = "### [{{time}}]({{link}})\n{{tags}}\n*{{text}}*\n\n{{note}}";
@@ -53,6 +54,79 @@ function makeEditor(title, copy) {
   heading.append(strong, text);
   section.appendChild(heading);
   return section;
+}
+
+function createConflictSection(status) {
+  const translate = (value) => globalThis.YTXI18n?.t(value) || value;
+  const section = document.createElement("section");
+  section.className = "obsidian-conflicts";
+  section.hidden = true;
+  const heading = document.createElement("strong");
+  heading.className = "obsidian-conflicts__heading";
+  heading.textContent = "Conflictos de sincronización";
+  const copy = document.createElement("p");
+  copy.className = "obsidian-conflicts__copy";
+  copy.textContent = "Estas notas cambiaron en Obsidian. Revisa el archivo y elige qué versión conservar.";
+  const list = document.createElement("div");
+  list.className = "obsidian-conflicts__list";
+  section.append(heading, copy, list);
+
+  const refresh = async () => {
+    const stored = await getStored({ [RECORDS_KEY]:{} });
+    const conflicts = Object.entries(stored[RECORDS_KEY] || {}).filter(([, record]) =>
+      ["conflict", "conflict-kept"].includes(record.obsidian?.status) && record.obsidian?.conflict?.path
+    );
+    list.replaceChildren();
+    section.hidden = conflicts.length === 0;
+    conflicts.forEach(([videoId, record]) => {
+      const conflict = record.obsidian.conflict;
+      const item = document.createElement("article");
+      item.className = "obsidian-conflict";
+      const title = document.createElement("strong");
+      title.className = "obsidian-conflict__title";
+      title.textContent = record.videoTitle || videoId;
+      const path = document.createElement("code");
+      path.className = "obsidian-conflict__path";
+      path.textContent = conflict.path;
+      const state = document.createElement("span");
+      state.className = "obsidian-conflict__state";
+      state.textContent = record.obsidian.status === "conflict-kept" ? "Versión de Obsidian conservada; sincronización pausada" : (conflict.reason === "deleted" ? "El archivo se eliminó en Obsidian" : "El archivo tiene cambios externos");
+      const actions = document.createElement("div");
+      actions.className = "obsidian-conflict__actions";
+      const choices = [
+        ["keep", conflict.reason === "deleted" ? "Mantener eliminación" : "Desvincular y conservar Obsidian", "secondary"],
+        ["overwrite", conflict.operation === "delete" ? "Eliminar desde FrameNotes" : "Sobrescribir con FrameNotes", "secondary obsidian-conflict__overwrite"],
+        ["copy", conflict.operation === "delete" ? "Guardar copia y eliminar original" : "Guardar ambas versiones por separado", "secondary"],
+      ];
+      choices.forEach(([resolution, label, className]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = className;
+        button.textContent = label;
+        button.addEventListener("click", () => {
+          actions.querySelectorAll("button").forEach((choice) => { choice.disabled = true; });
+          status.textContent = `${translate("Resolviendo conflicto")}: ${record.videoTitle || videoId}…`;
+          chrome.runtime.sendMessage({
+            type:"YTX_OBSIDIAN_RESOLVE", videoId, resolution,
+            path:conflict.path, remoteFingerprint:conflict.remoteFingerprint ?? null,
+          }, (response) => {
+            const error = chrome.runtime.lastError?.message || response?.error;
+            if (response?.conflict) status.textContent = `${translate("La nota volvió a cambiar en")} ${conflict.path}. ${translate("Revisa el conflicto actualizado.")}`;
+            else if (error || !response?.ok) {
+              status.textContent = error || translate("No se pudo resolver el conflicto.");
+              actions.querySelectorAll("button").forEach((choice) => { choice.disabled = false; });
+            } else if (resolution === "copy") status.textContent = `${translate("Copia guardada en:")} ${response.copiedPath}`;
+            else status.textContent = resolution === "keep" ? translate("Archivo conservado y desvinculado. Pulsa Sincronizar en las notas del vídeo para volver a vincularlo.") : translate("Conflicto resuelto con FrameNotes.");
+            refresh();
+          });
+        });
+        actions.appendChild(button);
+      });
+      item.append(title, path, state, actions);
+      list.appendChild(item);
+    });
+  };
+  return { section, refresh };
 }
 
 function makeTemplateField(id, labelText, rows) {
@@ -309,6 +383,7 @@ export async function initObsidianSettings() {
   metadataLabel.replaceWith(...metadataOptions);
   const mapping = { enabled:"enabled", "api-url":"apiUrl", "api-token":"apiToken", "default-folder":"defaultFolder", "file-name-template":"fileNameTemplate", "note-template":"noteTemplate", "include-source":"includeSource", "include-video-id":"includeVideoId", "include-channel":"includeChannel", "include-url":"includeUrl", "include-note-created-date":"includeNoteCreatedDate", "include-video-published-date":"includeVideoPublishedDate", "include-general-note":"includeGeneralNote", "include-timestamp-notes":"includeTimestampNotes", "include-tags":"includeTags" };
   const status = document.getElementById("obsidian-test-status");
+  const conflictsUi = createConflictSection(status);
   const previous = (await getStored({ [KEY]:{} }))[KEY] || {};
   if (previous.contentSettingsVersion !== 2) {
     previous.includeGeneralNote = true;
@@ -435,7 +510,7 @@ export async function initObsidianSettings() {
   const credentials = document.createElement("div");
   credentials.className = "obsidian-credentials";
   credentials.append(urlLabel, tokenLabel);
-  connection.append(toggle, credentials, urlCopy, test, sync, status, retryCopy);
+  connection.append(toggle, credentials, urlCopy, test, sync, status, conflictsUi.section, retryCopy);
   destination.append(folderLabel, folderCopy);
   const fileEditor = makeEditor("1. Nombre del archivo", "Define cómo se llamará el archivo .md dentro de Obsidian.");
   fileEditor.append(fileLabel, fileDatalist, fileVariables, fileCopy, fileManager);
@@ -456,5 +531,9 @@ export async function initObsidianSettings() {
   sync.addEventListener("click", () => {
     status.textContent = "Sincronizando notas pendientes…";
     chrome.runtime.sendMessage({ type:"YTX_OBSIDIAN_SYNC_PENDING" }, (response) => { status.textContent = response?.ok === false ? response.error : `${response?.synced || 0} sincronizadas; ${response?.pending || 0} pendientes; ${response?.conflicts || 0} conflictos`; });
+  });
+  conflictsUi.refresh();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[RECORDS_KEY]) conflictsUi.refresh();
   });
 }

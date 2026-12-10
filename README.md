@@ -99,7 +99,7 @@ Puedes personalizar el **nombre del archivo** (con `{video_title}`, `{channel}`,
 
 La nota generada incluye frontmatter YAML (fuente, id de vídeo, canal, URL, fecha y tags), la nota general y las notas con timestamp ordenadas. Tus enlaces wiki (`[[…]]`) y tu Markdown se conservan.
 
-Los cambios se guardan siempre localmente y se sincronizan solos cuando Obsidian está abierto. Si está cerrado, quedan pendientes y se reintentan al abrir el navegador o cada minuto. Si una nota cambió en Obsidian desde la última sincronización, FrameNotes pausa esa nota y ofrece conservar la versión de Obsidian, sobrescribirla con FrameNotes o guardar una copia independiente.
+Los cambios se guardan siempre localmente y se sincronizan solos cuando Obsidian está abierto. Si está cerrado, quedan pendientes y se reintentan al abrir el navegador o cada minuto. Si una nota cambió en Obsidian desde la última sincronización, FrameNotes pausa esa nota y permite desvincularla conservando el archivo, sobrescribirla con FrameNotes o guardar ambas versiones por separado.
 
 ## Apariencia y ajustes
 

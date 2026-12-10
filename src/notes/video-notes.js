@@ -64,14 +64,14 @@
     }
     const renderSettings = { ...settings, ...(record.obsidian?.exportSettings || {}) };
     const fingerprint = YTXObsidianCore.contentFingerprint(record, renderSettings);
-    if (record.obsidian?.fingerprint && record.obsidian.fingerprint !== fingerprint && !["conflict", "conflict-kept"].includes(record.obsidian?.status)) record.obsidian = { ...record.obsidian, status: "pending" };
+    if (record.obsidian?.fingerprint && record.obsidian.fingerprint !== fingerprint && !["conflict", "conflict-kept", "detached"].includes(record.obsidian?.status)) record.obsidian = { ...record.obsidian, status: "pending" };
     records[metadata.videoId] = record;
     await chrome.storage.local.set({ [RECORDS_KEY]: records });
     return { record, settings };
   }
 
   function scheduleAutoSync(result) {
-    if (result?.settings?.enabled && result.settings.apiUrl && result.settings.apiToken) {
+    if (result?.settings?.enabled && result.settings.apiUrl && result.settings.apiToken && result.record.obsidian?.status !== "detached") {
       clearTimeout(autoSyncTimer);
       const scheduledVideoId = result.record.videoId;
       autoSyncTimer = setTimeout(() => chrome.runtime.sendMessage({ type: "YTX_OBSIDIAN_SYNC", videoId: scheduledVideoId }), 800);

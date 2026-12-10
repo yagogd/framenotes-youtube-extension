@@ -67,18 +67,21 @@ async function writeConflictCopy(adapter, originalPath, content) {
   throw new Error("No se pudo crear una copia de conflicto en una ruta libre");
 }
 
-async function syncOne(videoId, approval = null) {
+async function syncOne(videoId, approval = null, manual = false) {
   const stored = await storageGet({ [SETTINGS_KEY]: {}, [RECORDS_KEY]: {} });
   const currentSettings = resolvedSettings(stored[SETTINGS_KEY]);
   if (!configured(currentSettings)) throw new Error("La integraci\u00f3n con Obsidian no est\u00e1 configurada");
   const record = stored[RECORDS_KEY]?.[videoId];
   if (!record) throw new Error("No se encontraron datos locales del v\u00eddeo");
+  if (record.obsidian?.status === "detached" && !manual && !approval) {
+    return { ok:true, skipped:true, path:record.obsidian.detachedPath || "", status:"detached" };
+  }
   const settings = recordSettings(record, currentSettings);
   const adapter = new ObsidianAdapter(currentSettings);
   const hasContent = YTXObsidianCore.hasNoteContent(record);
   const desiredPath = hasContent ? YTXObsidianCore.notePath(record, settings) : "";
   const previousPath = record.obsidian?.relocateFrom || "";
-  const path = hasContent ? (record.obsidian?.path || desiredPath) : (record.obsidian?.path || "");
+  const path = hasContent ? (record.obsidian?.path || (manual ? record.obsidian?.detachedPath : "") || desiredPath) : (record.obsidian?.path || "");
   const markdown = hasContent ? YTXObsidianCore.renderMarkdown(record, settings) : "";
   const fingerprint = hasContent ? YTXObsidianCore.contentHash(markdown) : "";
   const baseline = record.obsidian?.remoteFingerprint || record.obsidian?.fingerprint || "";
@@ -147,7 +150,7 @@ async function syncOne(videoId, approval = null) {
   const records = latestStored[RECORDS_KEY] || {};
   const latest = records[videoId] || record;
   const stillCurrent = YTXObsidianCore.contentFingerprint(latest, settings) === fingerprint;
-  records[videoId] = { ...latest, obsidian:{ ...(latest.obsidian || {}), status:stillCurrent ? "synced" : "pending", path, fingerprint, remoteFingerprint:fingerprint, syncedAt:new Date().toISOString(), error:"", conflict:null, relocateFrom:"", exportSettings:latest.obsidian?.exportSettings || snapshotSettings(settings) } };
+  records[videoId] = { ...latest, obsidian:{ ...(latest.obsidian || {}), status:stillCurrent ? "synced" : "pending", path, fingerprint, remoteFingerprint:fingerprint, syncedAt:new Date().toISOString(), error:"", conflict:null, relocateFrom:"", detachedPath:"", exportSettings:latest.obsidian?.exportSettings || snapshotSettings(settings) } };
   await chrome.storage.local.set({ [RECORDS_KEY]: records });
   return { ok:true, path, status:records[videoId].obsidian.status };
 }
@@ -168,14 +171,10 @@ async function resolveConflict(videoId, resolution, expectedPath, expectedRemote
 
   if (resolution === "keep") {
     const records = stored[RECORDS_KEY] || {};
-    const obsidian = { ...(record.obsidian || {}), status:"conflict-kept", remoteFingerprint, error:"Se conserv\u00f3 la versi\u00f3n de Obsidian", conflict:record.obsidian.conflict };
-    if (record.obsidian.conflict.operation === "relocate") {
-      obsidian.path = expectedPath;
-      obsidian.relocateFrom = "";
-    }
+    const obsidian = { ...(record.obsidian || {}), status:"detached", path:"", fingerprint:"", remoteFingerprint:"", detachedPath:expectedPath, error:"Se conserv\u00f3 Obsidian y se desvincul\u00f3 la nota", conflict:null, relocateFrom:"" };
     records[videoId] = { ...record, obsidian };
     await chrome.storage.local.set({ [RECORDS_KEY]:records });
-    return { ok:true, status:"conflict-kept", path:record.obsidian.path || "" };
+    return { ok:true, status:"detached", path:expectedPath };
   }
 
   const hasContent = YTXObsidianCore.hasNoteContent(record);
@@ -197,12 +196,12 @@ async function resolveConflict(videoId, resolution, expectedPath, expectedRemote
     }
     const copyFingerprint = YTXObsidianCore.contentHash(content);
     const records = stored[RECORDS_KEY] || {};
-    records[videoId] = { ...record, obsidian:{ ...(record.obsidian || {}), status:hasContent ? "synced" : "never", path:hasContent ? copyPath : "", fingerprint:hasContent ? copyFingerprint : "", remoteFingerprint:hasContent ? copyFingerprint : "", syncedAt:hasContent ? new Date().toISOString() : record.obsidian?.syncedAt || "", error:"", conflict:null, relocateFrom:"" } };
+    records[videoId] = { ...record, obsidian:{ ...(record.obsidian || {}), status:hasContent ? "synced" : "never", path:hasContent ? copyPath : "", fingerprint:hasContent ? copyFingerprint : "", remoteFingerprint:hasContent ? copyFingerprint : "", syncedAt:hasContent ? new Date().toISOString() : record.obsidian?.syncedAt || "", error:"", conflict:null, relocateFrom:"", detachedPath:"" } };
     await chrome.storage.local.set({ [RECORDS_KEY]:records });
     return { ok:true, status:records[videoId].obsidian.status, path:hasContent ? copyPath : "", copiedPath:copyPath };
   }
 
-  return syncOne(videoId, { path:expectedPath, remoteFingerprint });
+  return syncOne(videoId, { path:expectedPath, remoteFingerprint }, Boolean(record.obsidian?.detachedPath));
 }
 
 async function markPending(videoId, error) {
@@ -221,7 +220,7 @@ async function syncPending(force = false) {
   const existingConflicts = conflicts;
   const ids = Object.entries(stored[RECORDS_KEY] || {})
     .filter(([, record]) => {
-      if (["conflict", "conflict-kept"].includes(record.obsidian?.status)) return false;
+      if (["conflict", "conflict-kept", "detached"].includes(record.obsidian?.status)) return false;
       const hasContent = YTXObsidianCore.hasNoteContent(record);
       if (!hasContent) return Boolean(record.obsidian?.path);
       const outputSettings = recordSettings(record, settings);
@@ -300,7 +299,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       await new ObsidianAdapter(settings).testConnection();
       return { ok:true };
     }
-    try { return await syncOne(message.videoId); }
+    try { return await syncOne(message.videoId, null, Boolean(message.manual)); }
     catch (error) { await markPending(message.videoId, error); return { ok:false, pending:true, error:error.message }; }
   })().then(sendResponse).catch((error) => sendResponse({ ok:false, error:error.message || "Error de sincronización" }));
   return true;
