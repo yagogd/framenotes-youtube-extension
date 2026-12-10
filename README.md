@@ -73,3 +73,7 @@ Si Obsidian está cerrado, las notas esperan y se sincronizan cuando vuelve a es
 ## Colaborar
 
 Las contribuciones son bienvenidas. En [CONTRIBUTING.md](CONTRIBUTING.md) tienes todas las decisiones de diseño y explicacion técnica.
+
+## Licencia
+
+[MIT](LICENSE).

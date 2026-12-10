@@ -73,3 +73,7 @@ If Obsidian is closed, your notes wait and sync as soon as it is available again
 ## Contribute
 
 Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the design decisions and technical details. It is written in Spanish, like the code comments.
+
+## License
+
+[MIT](LICENSE).
