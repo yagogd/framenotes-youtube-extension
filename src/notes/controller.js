@@ -3,6 +3,83 @@
 
   function create(api, view, organization) {
     const { ytx, state } = api;
+    let activeConflictDialog = null;
+
+    function showConflictDialog(conflict) {
+      const ui = state.ui;
+      if (!ui?.panel || !conflict?.path) return;
+      const token = `${conflict.path}|${conflict.remoteFingerprint ?? "missing"}|${conflict.reason || "changed"}`;
+      if (activeConflictDialog?.token === token) return;
+      activeConflictDialog?.element.remove();
+
+      const dialog = document.createElement("div");
+      dialog.className = "ytx-notice ytx-confirm ytx-conflict";
+      dialog.setAttribute("role", "alertdialog");
+      dialog.setAttribute("aria-modal", "true");
+      dialog.setAttribute("aria-label", "Conflicto de sincronización con Obsidian");
+      const title = document.createElement("strong");
+      title.className = "ytx-confirm__title";
+      title.textContent = conflict.reason === "deleted" ? "La nota se eliminó en Obsidian" : "La nota cambió en Obsidian";
+      const text = document.createElement("p");
+      text.textContent = `FrameNotes detectó una versión diferente en “${conflict.path}”. Elige cómo resolverla.`;
+      const actions = document.createElement("div");
+      actions.className = "ytx-conflict__actions";
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        dialog.remove();
+        if (activeConflictDialog?.element === dialog) activeConflictDialog = null;
+      };
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "ytx-button ytx-confirm__cancel";
+      cancel.textContent = "Ahora no";
+      cancel.addEventListener("click", close);
+
+      const choices = [
+        ["keep", conflict.reason === "deleted" ? "Mantener la eliminación" : "Conservar Obsidian", "ytx-button ytx-confirm__cancel"],
+        ["overwrite", conflict.operation === "delete" ? "Eliminar desde FrameNotes" : "Sobrescribir con FrameNotes", "ytx-button ytx-confirm__delete"],
+        ["copy", conflict.operation === "delete" ? "Guardar copia de Obsidian" : "Guardar copia de FrameNotes", "ytx-button ytx-confirm__cancel"],
+      ];
+      choices.forEach(([resolution, label, className]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = className;
+        button.textContent = label;
+        button.addEventListener("click", () => {
+          button.disabled = true;
+          chrome.runtime.sendMessage({
+            type:"YTX_OBSIDIAN_RESOLVE", videoId:api.videoId(), resolution,
+            path:conflict.path, remoteFingerprint:conflict.remoteFingerprint ?? null,
+          }, (response) => {
+            if (response?.conflict) {
+              close();
+              showConflictDialog(response);
+              return;
+            }
+            if (chrome.runtime.lastError || !response?.ok) {
+              button.disabled = false;
+              ui.syncStatus.textContent = `Obsidian: ${chrome.runtime.lastError?.message || response?.error || "no se pudo resolver el conflicto"}`;
+              return;
+            }
+            close();
+            ui.syncStatus.textContent = view.statusText(response.status, true, "");
+          });
+        });
+        actions.appendChild(button);
+      });
+      actions.appendChild(cancel);
+      dialog.append(title, text, actions);
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        close();
+      });
+      ui.panel.appendChild(dialog);
+      activeConflictDialog = { token, element:dialog };
+      actions.firstElementChild?.focus();
+    }
 
     function attach(ui) {
       let saveTimer = 0;
@@ -134,7 +211,11 @@
       const onStorageChanged = (changes, area) => {
         if (area !== "local") return;
         if (changes[api.storageKey]) api.loadCurrent();
-        if (changes[api.recordsKey] || changes[api.settingsKey]) api.loadVideoRecord();
+        if (changes[api.recordsKey] || changes[api.settingsKey]) {
+          Promise.resolve(api.loadVideoRecord()).then((record) => {
+            if (record?.obsidian?.status === "conflict") showConflictDialog(record.obsidian.conflict);
+          });
+        }
       };
       const queueFieldSave = () => { clearTimeout(saveTimer); saveTimer = setTimeout(api.saveVideoFields, 400); };
       const commitTags = () => {
@@ -201,6 +282,7 @@
         chrome.runtime.sendMessage({ type: "YTX_OBSIDIAN_SYNC", videoId: api.videoId() }, (response) => {
           ui.syncButton.disabled = false;
           if (chrome.runtime.lastError) ui.syncStatus.textContent = `Obsidian: ${chrome.runtime.lastError.message}`;
+          else if (response?.conflict) showConflictDialog(response);
           else ui.syncStatus.textContent = response?.ok ? "Obsidian: sincronizado" : `Obsidian: ${response?.error || "error"}`;
         });
       };
@@ -245,7 +327,9 @@
       chrome.storage.onChanged.addListener(onStorageChanged);
       updateChevrons();
       api.loadCurrent();
-      api.loadVideoRecord();
+      Promise.resolve(api.loadVideoRecord()).then((record) => {
+        if (record?.obsidian?.status === "conflict") showConflictDialog(record.obsidian.conflict);
+      });
       organization.refreshOrganizationCatalog();
       return () => {
         ui.notesToggle.removeEventListener("click", onToggleNotes);
@@ -288,6 +372,8 @@
         clearTimeout(saveTimer);
         api.cancelAutoSync();
         organization.cancelFeedback();
+        activeConflictDialog?.element.remove();
+        activeConflictDialog = null;
         chrome.storage.onChanged.removeListener(onStorageChanged);
       };
     }

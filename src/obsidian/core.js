@@ -193,13 +193,17 @@
   }
 
   function contentFingerprint(record, settings) {
+    return contentHash(renderMarkdown(record, settings));
+  }
+
+  function contentHash(content) {
     let hash = 2166136261;
-    for (const char of renderMarkdown(record, settings)) {
+    for (const char of String(content || "")) {
       hash ^= char.charCodeAt(0);
       hash = Math.imul(hash, 16777619);
     }
     return (hash >>> 0).toString(16);
   }
 
-  return { DEFAULT_SETTINGS, normalizeTags, normalizeTagCatalog, hasNoteContent, sanitizeFileName, safeFolder, formatTime, timestampUrl, renderFileName, notePath, renderMarkdown, contentFingerprint };
+  return { DEFAULT_SETTINGS, normalizeTags, normalizeTagCatalog, hasNoteContent, sanitizeFileName, safeFolder, formatTime, timestampUrl, renderFileName, notePath, renderMarkdown, contentHash, contentFingerprint };
 });

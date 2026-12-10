@@ -23,6 +23,15 @@
     }
     testConnection() { return this.request("/"); }
     async getTags() { return (await this.request("/tags/", { headers:{ Accept:"application/json" } })).json(); }
+    async readNote(path) {
+      try {
+        const response = await this.request(`/vault/${path.split("/").map(encodeURIComponent).join("/")}`, { headers:{ Accept:"text/markdown" } });
+        return { content:await response.text(), etag:response.headers?.get("ETag") || "" };
+      } catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    }
     async listDirectory(path = "") {
       const encoded = String(path).split("/").filter(Boolean).map(encodeURIComponent).join("/");
       return (await this.request(`/vault/${encoded ? `${encoded}/` : ""}`, { headers:{ Accept:"application/json" } })).json();
@@ -41,10 +50,18 @@
       }
       return folders.sort((a, b) => a.localeCompare(b));
     }
-    saveNote(path, markdown) { return this.request(`/vault/${path.split("/").map(encodeURIComponent).join("/")}`, { method:"PUT", body:markdown }); }
-    updateNote(path, markdown) { return this.saveNote(path, markdown); }
-    async removeNote(path) {
-      try { return await this.request(`/vault/${path.split("/").map(encodeURIComponent).join("/")}`, { method:"DELETE" }); }
+    saveNote(path, markdown, conditions = {}) {
+      const headers = {};
+      if (conditions.etag) headers["If-Match"] = conditions.etag;
+      if (conditions.createOnly) headers["If-None-Match"] = "*";
+      return this.request(`/vault/${path.split("/").map(encodeURIComponent).join("/")}`, { method:"PUT", body:markdown, headers });
+    }
+    updateNote(path, markdown, conditions) { return this.saveNote(path, markdown, conditions); }
+    async removeNote(path, conditions = {}) {
+      try {
+        const headers = conditions.etag ? { "If-Match":conditions.etag } : {};
+        return await this.request(`/vault/${path.split("/").map(encodeURIComponent).join("/")}`, { method:"DELETE", headers });
+      }
       catch (error) { if (error.status !== 404) throw error; return null; }
     }
   }

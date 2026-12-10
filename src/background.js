@@ -21,35 +21,188 @@ function snapshotSettings(settings) {
 }
 function recordSettings(record, current) { return { ...current, ...(record.obsidian?.exportSettings || {}) }; }
 
-async function syncOne(videoId) {
+async function saveConflict(videoId, record, conflict) {
+  const stored = await storageGet({ [RECORDS_KEY]: {} });
+  const records = stored[RECORDS_KEY] || {};
+  const latest = records[videoId] || record;
+  const error = conflict.reason === "deleted"
+    ? "La nota de Obsidian se elimin\u00f3 fuera de FrameNotes."
+    : "La nota de Obsidian cambi\u00f3 fuera de FrameNotes.";
+  records[videoId] = { ...latest, obsidian:{ ...(latest.obsidian || {}), status:"conflict", error, conflict } };
+  await chrome.storage.local.set({ [RECORDS_KEY]:records });
+  return { ok:false, conflict:true, ...conflict, error };
+}
+
+async function readRemoteNote(adapter, path) {
+  const note = await adapter.readNote(path);
+  return note === null ? null : { ...note, fingerprint:YTXObsidianCore.contentHash(note.content) };
+}
+
+async function conflictCopyPath(adapter, path) {
+  const slash = path.lastIndexOf("/");
+  const folder = slash >= 0 ? path.slice(0, slash + 1) : "";
+  const filename = slash >= 0 ? path.slice(slash + 1) : path;
+  const dot = filename.lastIndexOf(".");
+  const stem = dot > 0 ? filename.slice(0, dot) : filename;
+  const extension = dot > 0 ? filename.slice(dot) : ".md";
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  for (let index = 0; index < 100; index += 1) {
+    const suffix = index ? ` ${index + 1}` : "";
+    const candidate = `${folder}${stem} (FrameNotes conflicto ${timestamp}${suffix})${extension}`;
+    if (await readRemoteNote(adapter, candidate) === null) return candidate;
+  }
+  throw new Error("No se encontr\u00f3 una ruta libre para la copia de conflicto");
+}
+
+async function writeConflictCopy(adapter, originalPath, content) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const path = await conflictCopyPath(adapter, originalPath);
+    try {
+      await adapter.updateNote(path, content, { createOnly:true });
+      return path;
+    } catch (error) {
+      if (error.status !== 412) throw error;
+    }
+  }
+  throw new Error("No se pudo crear una copia de conflicto en una ruta libre");
+}
+
+async function syncOne(videoId, approval = null) {
   const stored = await storageGet({ [SETTINGS_KEY]: {}, [RECORDS_KEY]: {} });
   const currentSettings = resolvedSettings(stored[SETTINGS_KEY]);
-  if (!configured(currentSettings)) throw new Error("La integración con Obsidian no está configurada");
+  if (!configured(currentSettings)) throw new Error("La integraci\u00f3n con Obsidian no est\u00e1 configurada");
   const record = stored[RECORDS_KEY]?.[videoId];
-  if (!record) throw new Error("No se encontraron datos locales del vídeo");
+  if (!record) throw new Error("No se encontraron datos locales del v\u00eddeo");
   const settings = recordSettings(record, currentSettings);
   const adapter = new ObsidianAdapter(currentSettings);
-  if (!YTXObsidianCore.hasNoteContent(record)) {
-    if (record.obsidian?.path) await adapter.removeNote(record.obsidian.path);
+  const hasContent = YTXObsidianCore.hasNoteContent(record);
+  const desiredPath = hasContent ? YTXObsidianCore.notePath(record, settings) : "";
+  const previousPath = record.obsidian?.relocateFrom || "";
+  const path = hasContent ? (record.obsidian?.path || desiredPath) : (record.obsidian?.path || "");
+  const markdown = hasContent ? YTXObsidianCore.renderMarkdown(record, settings) : "";
+  const fingerprint = hasContent ? YTXObsidianCore.contentHash(markdown) : "";
+  const baseline = record.obsidian?.remoteFingerprint || record.obsidian?.fingerprint || "";
+  const isApproved = (remotePath, remote) => remotePath === approval?.path && (remote?.fingerprint ?? null) === (approval?.remoteFingerprint ?? null);
+
+  if (!hasContent) {
+    const deletePath = record.obsidian?.path || record.obsidian?.relocateFrom || "";
+    if (deletePath) {
+      const remote = await readRemoteNote(adapter, deletePath);
+      if (record.obsidian.status === "conflict-kept" && remote && !approval) {
+        return saveConflict(videoId, record, { path:deletePath, remoteFingerprint:remote.fingerprint, localFingerprint:"", reason:"kept-in-obsidian", detectedAt:new Date().toISOString(), operation:"delete" });
+      }
+      const changed = remote && (!baseline || remote.fingerprint !== baseline);
+      if (changed && !isApproved(deletePath, remote)) {
+        return saveConflict(videoId, record, { path:deletePath, remoteFingerprint:remote.fingerprint, localFingerprint:"", reason:"externally-modified", detectedAt:new Date().toISOString(), operation:"delete" });
+      }
+      if (remote) {
+        try { await adapter.removeNote(deletePath, { etag:remote.etag }); }
+        catch (error) {
+          if (error.status !== 412) throw error;
+          const latestRemote = await readRemoteNote(adapter, deletePath);
+          return saveConflict(videoId, record, { path:deletePath, remoteFingerprint:latestRemote?.fingerprint ?? null, localFingerprint:"", reason:latestRemote ? "externally-modified" : "deleted", detectedAt:new Date().toISOString(), operation:"delete" });
+        }
+      }
+    }
     const records = stored[RECORDS_KEY] || {};
-    records[videoId] = { ...record, obsidian:{ ...(record.obsidian || {}), status:"never", path:"", fingerprint:"", error:"", relocateFrom:"" } };
+    records[videoId] = { ...record, obsidian:{ ...(record.obsidian || {}), status:"never", path:"", fingerprint:"", remoteFingerprint:"", error:"", conflict:null, relocateFrom:"" } };
     await chrome.storage.local.set({ [RECORDS_KEY]:records });
     return { ok:true, skipped:true, path:"", status:"never" };
   }
-  const desiredPath = YTXObsidianCore.notePath(record, settings);
-  const previousPath = record.obsidian?.relocateFrom || "";
-  const path = record.obsidian?.path || desiredPath;
-  const fingerprint = YTXObsidianCore.contentFingerprint(record, settings);
-  await adapter.updateNote(path, YTXObsidianCore.renderMarkdown(record, settings));
-  if (previousPath && previousPath !== path) await adapter.removeNote(previousPath);
+
+  let previousRemote = null;
+  if (previousPath && previousPath !== path) {
+    previousRemote = await readRemoteNote(adapter, previousPath);
+    if (previousRemote && (!baseline || previousRemote.fingerprint !== baseline) && !isApproved(previousPath, previousRemote)) {
+      return saveConflict(videoId, record, { path:previousPath, remoteFingerprint:previousRemote.fingerprint, localFingerprint:fingerprint, reason:"externally-modified", detectedAt:new Date().toISOString(), operation:"relocate" });
+    }
+  }
+
+  const remote = await readRemoteNote(adapter, path);
+  const staleRemote = remote && remote.fingerprint !== fingerprint && (!baseline || remote.fingerprint !== baseline);
+  const deletedRemote = !remote && Boolean(baseline) && !(previousPath && previousPath !== path);
+  const keptDiverges = record.obsidian?.status === "conflict-kept" && remote?.fingerprint !== fingerprint;
+  if ((staleRemote || deletedRemote || keptDiverges) && !isApproved(path, remote)) {
+    return saveConflict(videoId, record, { path, remoteFingerprint:remote?.fingerprint ?? null, localFingerprint:fingerprint, reason:remote ? "externally-modified" : "deleted", detectedAt:new Date().toISOString(), operation:"write" });
+  }
+
+  if (remote?.fingerprint !== fingerprint) {
+    try { await adapter.updateNote(path, markdown, remote ? { etag:remote.etag } : { createOnly:true }); }
+    catch (error) {
+      if (error.status !== 412) throw error;
+      const latestRemote = await readRemoteNote(adapter, path);
+      return saveConflict(videoId, record, { path, remoteFingerprint:latestRemote?.fingerprint ?? null, localFingerprint:fingerprint, reason:latestRemote ? "externally-modified" : "deleted", detectedAt:new Date().toISOString(), operation:"write" });
+    }
+  }
+  if (previousPath && previousPath !== path) {
+    try { if (previousRemote) await adapter.removeNote(previousPath, { etag:previousRemote.etag }); }
+    catch (error) {
+      if (error.status !== 412) throw error;
+      const latestRemote = await readRemoteNote(adapter, previousPath);
+      return saveConflict(videoId, record, { path:previousPath, remoteFingerprint:latestRemote?.fingerprint ?? null, localFingerprint:fingerprint, reason:latestRemote ? "externally-modified" : "deleted", detectedAt:new Date().toISOString(), operation:"relocate" });
+    }
+  }
 
   const latestStored = await storageGet({ [RECORDS_KEY]: {} });
   const records = latestStored[RECORDS_KEY] || {};
   const latest = records[videoId] || record;
   const stillCurrent = YTXObsidianCore.contentFingerprint(latest, settings) === fingerprint;
-  records[videoId] = { ...latest, obsidian:{ ...(latest.obsidian || {}), status:stillCurrent ? "synced" : "pending", path, fingerprint, syncedAt:new Date().toISOString(), error:"", relocateFrom:"", exportSettings:latest.obsidian?.exportSettings || snapshotSettings(settings) } };
+  records[videoId] = { ...latest, obsidian:{ ...(latest.obsidian || {}), status:stillCurrent ? "synced" : "pending", path, fingerprint, remoteFingerprint:fingerprint, syncedAt:new Date().toISOString(), error:"", conflict:null, relocateFrom:"", exportSettings:latest.obsidian?.exportSettings || snapshotSettings(settings) } };
   await chrome.storage.local.set({ [RECORDS_KEY]: records });
   return { ok:true, path, status:records[videoId].obsidian.status };
+}
+
+async function resolveConflict(videoId, resolution, expectedPath, expectedRemoteFingerprint) {
+  if (!["keep", "overwrite", "copy"].includes(resolution)) throw new Error("Resoluci\u00f3n de conflicto no v\u00e1lida");
+  const stored = await storageGet({ [SETTINGS_KEY]: {}, [RECORDS_KEY]: {} });
+  const currentSettings = resolvedSettings(stored[SETTINGS_KEY]);
+  if (!configured(currentSettings)) throw new Error("La integraci\u00f3n con Obsidian no est\u00e1 configurada");
+  const record = stored[RECORDS_KEY]?.[videoId];
+  if (!record?.obsidian?.conflict) throw new Error("El conflicto ya no est\u00e1 disponible; vuelve a sincronizar");
+  const adapter = new ObsidianAdapter(currentSettings);
+  const remote = await readRemoteNote(adapter, expectedPath);
+  const remoteFingerprint = remote?.fingerprint ?? null;
+  if (record.obsidian.conflict.path !== expectedPath || remoteFingerprint !== (expectedRemoteFingerprint ?? null)) {
+    return saveConflict(videoId, record, { path:expectedPath, remoteFingerprint, localFingerprint:record.obsidian.conflict.localFingerprint || "", reason:remote ? "externally-modified" : "deleted", detectedAt:new Date().toISOString(), operation:record.obsidian.conflict.operation || "write" });
+  }
+
+  if (resolution === "keep") {
+    const records = stored[RECORDS_KEY] || {};
+    const obsidian = { ...(record.obsidian || {}), status:"conflict-kept", remoteFingerprint, error:"Se conserv\u00f3 la versi\u00f3n de Obsidian", conflict:record.obsidian.conflict };
+    if (record.obsidian.conflict.operation === "relocate") {
+      obsidian.path = expectedPath;
+      obsidian.relocateFrom = "";
+    }
+    records[videoId] = { ...record, obsidian };
+    await chrome.storage.local.set({ [RECORDS_KEY]:records });
+    return { ok:true, status:"conflict-kept", path:record.obsidian.path || "" };
+  }
+
+  const hasContent = YTXObsidianCore.hasNoteContent(record);
+  const settings = recordSettings(record, currentSettings);
+  if (resolution === "copy") {
+    const content = hasContent ? YTXObsidianCore.renderMarkdown(record, settings) : (remote?.content || "");
+    const copyPath = await writeConflictCopy(adapter, expectedPath, content);
+    if (!hasContent && remote) {
+      const latestRemote = await readRemoteNote(adapter, expectedPath);
+      if ((latestRemote?.fingerprint ?? null) !== remoteFingerprint) {
+        return saveConflict(videoId, record, { path:expectedPath, remoteFingerprint:latestRemote?.fingerprint ?? null, localFingerprint:"", reason:latestRemote ? "externally-modified" : "deleted", detectedAt:new Date().toISOString(), operation:"delete" });
+      }
+      try { await adapter.removeNote(expectedPath, { etag:remote.etag }); }
+      catch (error) {
+        if (error.status !== 412) throw error;
+        const latestRemote = await readRemoteNote(adapter, expectedPath);
+        return saveConflict(videoId, record, { path:expectedPath, remoteFingerprint:latestRemote?.fingerprint ?? null, localFingerprint:"", reason:latestRemote ? "externally-modified" : "deleted", detectedAt:new Date().toISOString(), operation:"delete" });
+      }
+    }
+    const copyFingerprint = YTXObsidianCore.contentHash(content);
+    const records = stored[RECORDS_KEY] || {};
+    records[videoId] = { ...record, obsidian:{ ...(record.obsidian || {}), status:hasContent ? "synced" : "never", path:hasContent ? copyPath : "", fingerprint:hasContent ? copyFingerprint : "", remoteFingerprint:hasContent ? copyFingerprint : "", syncedAt:hasContent ? new Date().toISOString() : record.obsidian?.syncedAt || "", error:"", conflict:null, relocateFrom:"" } };
+    await chrome.storage.local.set({ [RECORDS_KEY]:records });
+    return { ok:true, status:records[videoId].obsidian.status, path:hasContent ? copyPath : "", copiedPath:copyPath };
+  }
+
+  return syncOne(videoId, { path:expectedPath, remoteFingerprint });
 }
 
 async function markPending(videoId, error) {
@@ -63,9 +216,12 @@ async function markPending(videoId, error) {
 async function syncPending(force = false) {
   const stored = await storageGet({ [SETTINGS_KEY]: {}, [RECORDS_KEY]: {} });
   const settings = resolvedSettings(stored[SETTINGS_KEY]);
-  if (!configured(settings)) return { synced:0, pending:0 };
+  if (!configured(settings)) return { synced:0, pending:0, conflicts:0 };
+  let conflicts = Object.values(stored[RECORDS_KEY] || {}).filter((record) => ["conflict", "conflict-kept"].includes(record.obsidian?.status)).length;
+  const existingConflicts = conflicts;
   const ids = Object.entries(stored[RECORDS_KEY] || {})
     .filter(([, record]) => {
+      if (["conflict", "conflict-kept"].includes(record.obsidian?.status)) return false;
       const hasContent = YTXObsidianCore.hasNoteContent(record);
       if (!hasContent) return Boolean(record.obsidian?.path);
       const outputSettings = recordSettings(record, settings);
@@ -75,10 +231,14 @@ async function syncPending(force = false) {
     .map(([id]) => id);
   let synced = 0;
   for (const id of ids) {
-    try { await syncOne(id); synced += 1; }
+    try {
+      const result = await syncOne(id);
+      if (result.ok) synced += 1;
+      else if (result.conflict) conflicts += 1;
+    }
     catch (error) { await markPending(id, error); break; }
   }
-  return { synced, pending:ids.length - synced };
+  return { synced, pending:ids.length - synced - (conflicts - existingConflicts), conflicts };
 }
 
 async function refreshAlarm() {
@@ -109,9 +269,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
 refreshAlarm();
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || !["YTX_OBSIDIAN_SYNC", "YTX_OBSIDIAN_SYNC_PENDING", "YTX_OBSIDIAN_TEST", "YTX_OBSIDIAN_TAGS", "YTX_OBSIDIAN_CATALOG"].includes(message.type)) return false;
+  if (!message || !["YTX_OBSIDIAN_SYNC", "YTX_OBSIDIAN_SYNC_PENDING", "YTX_OBSIDIAN_RESOLVE", "YTX_OBSIDIAN_TEST", "YTX_OBSIDIAN_TAGS", "YTX_OBSIDIAN_CATALOG"].includes(message.type)) return false;
   (async () => {
     if (message.type === "YTX_OBSIDIAN_SYNC_PENDING") return syncPending(true);
+    if (message.type === "YTX_OBSIDIAN_RESOLVE") return resolveConflict(message.videoId, message.resolution, message.path, message.remoteFingerprint);
     if (message.type === "YTX_OBSIDIAN_TAGS") {
       const stored = await storageGet({ [SETTINGS_KEY]: {} });
       const settings = resolvedSettings(stored[SETTINGS_KEY]);

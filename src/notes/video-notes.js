@@ -50,7 +50,7 @@
     const previous = records[metadata.videoId] || {};
     const settings = { ...YTXObsidianCore.DEFAULT_SETTINGS, ...(stored[SETTINGS_KEY] || {}) };
     const record = {
-      generalNote: "", tags: [], folder: "", createdAt: new Date().toISOString(), obsidian: { status: "never", path: "", fingerprint: "", error: "" },
+      generalNote: "", tags: [], folder: "", createdAt: new Date().toISOString(), obsidian: { status: "never", path: "", fingerprint: "", remoteFingerprint:"", error: "" },
       ...previous, ...metadata, ...patch,
       videoPublishedAt: metadata.videoPublishedAt || previous.videoPublishedAt || "",
       timestampNotes: state.savedNotes.slice(),
@@ -59,11 +59,12 @@
       record.obsidian = { ...record.obsidian, exportSettings:Object.fromEntries(EXPORT_SETTING_KEYS.map((key) => [key, Array.isArray(settings[key]) ? settings[key].slice() : settings[key]])) };
     }
     if (Object.prototype.hasOwnProperty.call(patch, "folder") && previous.folder !== record.folder && previous.obsidian?.path) {
-      record.obsidian = { ...record.obsidian, status:"pending", path:"", relocateFrom:previous.obsidian.path };
+      const keepConflict = ["conflict", "conflict-kept"].includes(record.obsidian?.status);
+      record.obsidian = { ...record.obsidian, status:keepConflict ? record.obsidian.status : "pending", path:"", relocateFrom:previous.obsidian.path };
     }
     const renderSettings = { ...settings, ...(record.obsidian?.exportSettings || {}) };
     const fingerprint = YTXObsidianCore.contentFingerprint(record, renderSettings);
-    if (record.obsidian?.fingerprint && record.obsidian.fingerprint !== fingerprint) record.obsidian = { ...record.obsidian, status: "pending" };
+    if (record.obsidian?.fingerprint && record.obsidian.fingerprint !== fingerprint && !["conflict", "conflict-kept"].includes(record.obsidian?.status)) record.obsidian = { ...record.obsidian, status: "pending" };
     records[metadata.videoId] = record;
     await chrome.storage.local.set({ [RECORDS_KEY]: records });
     return { record, settings };
@@ -83,6 +84,7 @@
     const record = stored[RECORDS_KEY]?.[videoId()] || (await ensureVideoRecord())?.record;
     const settings = { ...YTXObsidianCore.DEFAULT_SETTINGS, ...(stored[SETTINGS_KEY] || {}) };
     if (record) noteInterface.applyVideoRecord(record, settings);
+    return record || null;
   }
 
   function saveVideoFields() {

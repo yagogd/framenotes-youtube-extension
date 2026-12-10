@@ -418,7 +418,6 @@ export async function initObsidianSettings() {
   const urlLabel = document.getElementById("obsidian-api-url").closest("label");
   const tokenLabel = document.getElementById("obsidian-api-token").closest("label");
   const urlCopy = tokenLabel.nextElementSibling;
-  urlCopy.textContent = "HTTP local evita problemas con certificados. También puedes usar HTTPS si tu navegador confía en el certificado.";
   const folderLabel = document.getElementById("obsidian-default-folder").closest("label");
   const folderCopy = folderLabel.nextElementSibling;
   folderCopy.textContent = "Escribe la ruta desde la raíz del vault y separa cada nivel con /. Ejemplo: YouTube/Inbox. La carpeta elegida para un vídeo concreto tendrá prioridad.";
@@ -432,7 +431,7 @@ export async function initObsidianSettings() {
   const test = document.getElementById("obsidian-test");
   const sync = document.getElementById("obsidian-sync-pending");
   const retryCopy = status.nextElementSibling;
-  retryCopy.textContent = "Tu navegador reintenta la sincronización cada minuto y al arrancar; cuando vuelve la conexión, actualiza todos los vídeos pendientes.";
+  retryCopy.textContent = "El navegador reintenta cada minuto y al arrancar. Los conflictos esperan a que elijas una version.";
   const credentials = document.createElement("div");
   credentials.className = "obsidian-credentials";
   credentials.append(urlLabel, tokenLabel);
@@ -456,6 +455,6 @@ export async function initObsidianSettings() {
   });
   sync.addEventListener("click", () => {
     status.textContent = "Sincronizando notas pendientes…";
-    chrome.runtime.sendMessage({ type:"YTX_OBSIDIAN_SYNC_PENDING" }, (response) => { status.textContent = response?.ok === false ? response.error : `${response?.synced || 0} sincronizadas; ${response?.pending || 0} pendientes`; });
+    chrome.runtime.sendMessage({ type:"YTX_OBSIDIAN_SYNC_PENDING" }, (response) => { status.textContent = response?.ok === false ? response.error : `${response?.synced || 0} sincronizadas; ${response?.pending || 0} pendientes; ${response?.conflicts || 0} conflictos`; });
   });
 }

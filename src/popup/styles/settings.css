@@ -287,6 +287,11 @@
 .obsidian-settings-group > .field:first-of-type { margin-top:0; }
 .obsidian-settings-group .field input,
 .obsidian-settings-group .field textarea { width:100%; box-sizing:border-box; }
+.obsidian-setup-guide { display:grid; gap:8px; margin:9px 0 0; padding-left:22px; color:var(--muted); font-size:12px; line-height:1.5; }
+.obsidian-setup-guide li + li { padding-top:8px; border-top:1px solid var(--border); }
+.obsidian-setup-guide li::marker { color:var(--accent); font-weight:700; }
+.obsidian-setup-guide strong { display:block; margin-bottom:2px; color:var(--text); font-size:12px; }
+.obsidian-setup-guide p { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
 .obsidian-format-editor { padding:12px; border:1px solid var(--border); border-radius:12px; background:rgba(0,0,0,.07); }
 .obsidian-format-editor + .obsidian-format-editor { margin-top:11px; }
 .obsidian-format-editor__heading { position:relative; display:grid; gap:3px; padding-right:22px; cursor:pointer; list-style:none; }

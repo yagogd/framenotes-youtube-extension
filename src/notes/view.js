@@ -15,7 +15,7 @@
 
     function statusText(status, configured, error) {
       if (!configured) return "Obsidian: no configurado";
-      return ({ never: "Obsidian: listo", pending: "Obsidian: cambios sin guardar", synced: "Obsidian: sincronizado", error: `Obsidian: ${error || "error"}` })[status] || "Obsidian: listo";
+      return ({ never: "Obsidian: listo", pending: "Obsidian: cambios sin guardar", synced: "Obsidian: sincronizado", conflict: "Obsidian: detecté cambios externos", "conflict-kept": "Obsidian: se conservó la versión externa", error: `Obsidian: ${error || "error"}` })[status] || "Obsidian: listo";
     }
 
     function jumpTo(startMs) {
