@@ -13,8 +13,7 @@
 </p>
 
 <p align="center">
-  <!-- TODO: sustituir por el enlace de la ficha cuando esté publicada -->
-  <strong>Chrome Web Store</strong> (próximamente) · <a href="#instalar-desde-el-código">Instalar desde el código</a> · <a href="CONTRIBUTING.md">Colaborar</a>
+  <a href="https://chromewebstore.google.com/detail/framenotes-%E2%80%93-notas-con-ma/lcgenppfchnocpclfmfbffkidheldfnk?hl=es"><strong>Instalar desde la Chrome Web Store</strong></a> · <a href="#instalar-desde-el-código">Instalar desde el código</a> · <a href="CONTRIBUTING.md">Colaborar</a>
 </p>
 
 <p align="center">

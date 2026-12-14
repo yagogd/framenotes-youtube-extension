@@ -13,8 +13,7 @@
 </p>
 
 <p align="center">
-  <!-- TODO: replace with the store listing link once it is published -->
-  <strong>Chrome Web Store</strong> (coming soon) · <a href="#install-from-source">Install from source</a> · <a href="CONTRIBUTING.md">Contribute</a>
+  <a href="https://chromewebstore.google.com/detail/framenotes-%E2%80%93-notas-con-ma/lcgenppfchnocpclfmfbffkidheldfnk?hl=en"><strong>Install from the Chrome Web Store</strong></a> · <a href="#install-from-source">Install from source</a> · <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
 <p align="center">
